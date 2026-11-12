@@ -1,5 +1,6 @@
 package com.swordfish.lemuroid.app.mobile.feature.main
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -92,6 +93,12 @@ fun LemuroidTopAppBar(
     val topBarColor = BottomAppBarDefaults.containerColor
 
     val titleText = titleOverride ?: stringResource(route.titleId)
+
+    // System back should dismiss the search bar rather than leave the screen (or close the app
+    // when on the root destination).
+    BackHandler(enabled = mainUIState.displaySearch) {
+        onSetSearchActive(false)
+    }
 
     LargeTopAppBar(
         scrollBehavior = scrollBehavior,
