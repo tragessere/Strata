@@ -184,6 +184,7 @@
     <string name="game_toast_load_state_failed">No es posible cargar este estado</string>
     <string name="game_toast_quick_save_loaded">Cargado rápido</string>
     <string name="game_toast_quick_save_saved">Guardado rápido</string>
+    <string name="game_toast_state_slot_empty">Sin estado guardado en ranura 1</string>
     <string name="empty_view_default">Sin objetos</string>
     <string name="core_settings_title">Ajustes del núcleo</string>
     <string name="core_settings_category_preferences">Preferencias</string>

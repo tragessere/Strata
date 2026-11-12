@@ -214,6 +214,7 @@
     <string name="game_toast_load_state_failed">Cannot load this state</string>
     <string name="game_toast_quick_save_loaded">Quick loaded</string>
     <string name="game_toast_quick_save_saved">Quick saved</string>
+    <string name="game_toast_state_slot_empty">No save state in slot 1</string>
 
     <string name="empty_view_default">No Items</string>
 

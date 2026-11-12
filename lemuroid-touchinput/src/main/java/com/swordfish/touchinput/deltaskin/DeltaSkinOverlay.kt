@@ -53,6 +53,7 @@ fun DeltaSkinOverlay(
     onGameScreenRect: (Rect) -> Unit,
     onButton: (keyCodes: List<Int>, pressed: Boolean) -> Unit,
     onMenu: (pressed: Boolean) -> Unit,
+    onAction: (DeltaSkinInputMapping.Action) -> Unit,
     onMotion: (source: Int, x: Float, y: Float) -> Unit,
     modifier: Modifier = Modifier,
     hapticFeedbackType: HapticFeedbackType = HapticFeedbackType.NONE,
@@ -136,6 +137,7 @@ fun DeltaSkinOverlay(
                             haptics = haptics,
                             onButton = onButton,
                             onMenu = onMenu,
+                            onAction = onAction,
                             onMotion = onMotion,
                         )
                     },
@@ -159,8 +161,9 @@ private class SkinControl(
  * - The analog thumbstick instead captures the finger that pressed *down* within its bounds and keeps
  *   it until release — sliding a finger in from elsewhere never grabs it, and it keeps tracking the
  *   finger even past its edges.
- * - The menu buzzes on touch down / slide-over like a button, but only *opens* on touch up over its
- *   region (not on down), to avoid opening it by accident.
+ * - The menu and emulator actions (fast forward, save / load state) buzz on touch down / slide-over
+ *   like a button, but only *fire* on touch up over their region (not on down), to avoid triggering
+ *   them by accident.
  *
  * Haptics match PadKit: buzz on every press; buzz on release only in [HapticFeedbackType.PRESS_RELEASE].
  */
@@ -170,6 +173,7 @@ private suspend fun PointerInputScope.dispatchSkinInput(
     haptics: SkinHapticFeedback,
     onButton: (List<Int>, Boolean) -> Unit,
     onMenu: (Boolean) -> Unit,
+    onAction: (DeltaSkinInputMapping.Action) -> Unit,
     onMotion: (Int, Float, Float) -> Unit,
 ) {
     val thumbsticks = controls.filter { it.control is DeltaSkinInputMapping.Control.Thumbstick }
@@ -179,7 +183,12 @@ private suspend fun PointerInputScope.dispatchSkinInput(
             it.control is DeltaSkinInputMapping.Control.Buttons ||
                 it.control is DeltaSkinInputMapping.Control.AnalogButton
         }
-    val menus = controls.filter { it.control is DeltaSkinInputMapping.Control.Menu }
+    // Controls which fire once on touch up rather than being held: the menu and emulator actions.
+    val taps =
+        controls.filter {
+            it.control is DeltaSkinInputMapping.Control.Menu ||
+                it.control is DeltaSkinInputMapping.Control.EmulatorAction
+        }
 
     val onPressHaptic: () -> Unit = { if (hapticFeedbackType != HapticFeedbackType.NONE) haptics.press() }
     val onReleaseHaptic: () -> Unit = { if (hapticFeedbackType == HapticFeedbackType.PRESS_RELEASE) haptics.release() }
@@ -235,7 +244,7 @@ private suspend fun PointerInputScope.dispatchSkinInput(
     val pressedButtons = mutableSetOf<SkinControl>()
     val pressedDpads = mutableSetOf<SkinControl>()
     val dpadDirections = mutableMapOf<SkinControl, Offset>()
-    val pressedMenus = mutableSetOf<SkinControl>()
+    val pressedTaps = mutableSetOf<SkinControl>()
 
     awaitPointerEventScope {
         while (true) {
@@ -253,12 +262,15 @@ private suspend fun PointerInputScope.dispatchSkinInput(
                 }
             }
 
-            // Menu opens on touch up over a menu region (thumbstick-captured fingers are ignored). The
+            // Taps fire on touch up over their region (thumbstick-captured fingers are ignored). The
             // press/release buzz is handled below in the slide-over pass, so it fires on touch down too.
             for (change in changes) {
                 if (change.changedToUpIgnoreConsumed() && change.id !in thumbstickTracking) {
-                    if (menus.any { it.rect.contains(change.position) }) {
-                        onMenu(true)
+                    val tap = taps.firstOrNull { it.rect.contains(change.position) } ?: continue
+                    when (val c = tap.control) {
+                        is DeltaSkinInputMapping.Control.Menu -> onMenu(true)
+                        is DeltaSkinInputMapping.Control.EmulatorAction -> onAction(c.action)
+                        else -> {}
                     }
                 }
             }
@@ -317,15 +329,15 @@ private suspend fun PointerInputScope.dispatchSkinInput(
                 }
             }
 
-            // Menus buzz on enter/leave like buttons (their open action happens on touch up above).
-            for (menu in menus) {
-                val inside = freeChanges.any { menu.rect.contains(it.position) }
-                val wasPressed = menu in pressedMenus
+            // Taps buzz on enter/leave like buttons (they fire on touch up above).
+            for (tap in taps) {
+                val inside = freeChanges.any { tap.rect.contains(it.position) }
+                val wasPressed = tap in pressedTaps
                 if (inside && !wasPressed) {
-                    pressedMenus += menu
+                    pressedTaps += tap
                     onPressHaptic()
                 } else if (!inside && wasPressed) {
-                    pressedMenus -= menu
+                    pressedTaps -= tap
                     onReleaseHaptic()
                 }
             }

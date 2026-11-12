@@ -58,35 +58,76 @@ class GameViewModelSaves(
         val autoSave: SaveState?,
     )
 
-    suspend fun saveSlot(index: Int) {
-        getCurrentSaveState()?.let {
-            statesManager.setSlotSave(game, it, systemCoreConfig.coreID, index)
-            runCatching {
-                takeScreenshotPreview(index)
-            }
+    /** Returns whether a state was written to the slot. */
+    suspend fun saveSlot(index: Int): Boolean {
+        val saveState = getCurrentSaveState() ?: return false
+        statesManager.setSlotSave(game, saveState, systemCoreConfig.coreID, index)
+        runCatching {
+            takeScreenshotPreview(index)
+        }
+        return true
+    }
+
+    /** Returns whether the slot's state was loaded. An empty slot is skipped silently. */
+    suspend fun loadSlot(index: Int): Boolean {
+        val saveState = getSlotSaveOrReport(index) ?: return false
+        return loadSlotState(saveState)
+    }
+
+    /**
+     * Saves to [index] from a controller skin button. Unlike the menu, the skin gives no other sign
+     * that anything happened, so the outcome is toasted.
+     */
+    suspend fun saveSlotFromSkin(index: Int) {
+        if (!systemCoreConfig.statesSupported) return
+        if (saveSlot(index)) {
+            sideEffects.showToast(appContext.getString(R.string.game_toast_quick_save_saved))
         }
     }
 
-    suspend fun loadSlot(index: Int) {
-        try {
-            statesManager.getSlotSave(game, systemCoreConfig.coreID, index)?.let {
-                val loaded =
-                    withContext(Dispatchers.IO) {
-                        loadSaveState(it)
-                    }
-
-                if (!loaded) {
-                    sideEffects.showToast(appContext.getString(R.string.game_toast_load_state_failed))
-                }
-            }
-        } catch (e: Throwable) {
-            val errorMessageId =
-                when (e) {
-                    is IncompatibleStateException -> R.string.error_message_incompatible_state
-                    else -> R.string.game_toast_load_state_failed
-                }
-            sideEffects.showToast(appContext.getString(errorMessageId))
+    /** Loads [index] from a controller skin button, toasting the outcome as [saveSlotFromSkin] does. */
+    suspend fun loadSlotFromSkin(index: Int) {
+        if (!systemCoreConfig.statesSupported) return
+        val saveState = getSlotSaveOrReport(index)
+        if (saveState == null) {
+            sideEffects.showToast(appContext.getString(R.string.game_toast_state_slot_empty))
+            return
         }
+        if (loadSlotState(saveState)) {
+            sideEffects.showToast(appContext.getString(R.string.game_toast_quick_save_loaded))
+        }
+    }
+
+    private suspend fun getSlotSaveOrReport(index: Int): SaveState? =
+        try {
+            statesManager.getSlotSave(game, systemCoreConfig.coreID, index)
+        } catch (e: Throwable) {
+            Timber.e(e, "Error while reading state slot $index")
+            sideEffects.showToast(appContext.getString(R.string.game_toast_load_state_failed))
+            null
+        }
+
+    /** Returns whether [saveState] was loaded, toasting the reason when it was not. */
+    private suspend fun loadSlotState(saveState: SaveState): Boolean {
+        val loaded =
+            try {
+                withContext(Dispatchers.IO) {
+                    loadSaveState(saveState)
+                }
+            } catch (e: Throwable) {
+                val errorMessageId =
+                    when (e) {
+                        is IncompatibleStateException -> R.string.error_message_incompatible_state
+                        else -> R.string.game_toast_load_state_failed
+                    }
+                sideEffects.showToast(appContext.getString(errorMessageId))
+                return false
+            }
+
+        if (!loaded) {
+            sideEffects.showToast(appContext.getString(R.string.game_toast_load_state_failed))
+        }
+        return loaded
     }
 
     /** Seeds [lastPersistedSaveRAM] with the save the core was handed, which is what is on disk. */

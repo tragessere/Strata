@@ -181,6 +181,7 @@ fun MobileGameScreen(viewModel: BaseGameScreenViewModel) {
                         onGameScreenRect = { rect -> viewportPosition.value = rect },
                         onButton = { keyCodes, pressed -> viewModel.sendSkinButton(keyCodes, pressed) },
                         onMenu = { pressed -> viewModel.sendSkinMenu(pressed) },
+                        onAction = { action -> viewModel.sendSkinAction(action) },
                         onMotion = { source, x, y -> viewModel.sendSkinMotion(source, x, y) },
                         hapticFeedbackType = padHapticFeedback,
                         artworkOpacity = skinOpacity.value,

@@ -44,6 +44,24 @@ object DeltaSkinInputMapping {
 
     private const val INPUT_MENU = "menu"
 
+    /**
+     * Delta's emulator-level inputs, lowercased. Delta's hold-to-fast-forward `fastForward` input is not
+     * mapped: Lemuroid only has a fast forward toggle.
+     */
+    private val ACTIONS: Map<String, Action> =
+        mapOf(
+            "togglefastforward" to Action.TOGGLE_FAST_FORWARD,
+            "quicksave" to Action.QUICK_SAVE,
+            "quickload" to Action.QUICK_LOAD,
+        )
+
+    /** Emulator-level actions a skin button can trigger, rather than input sent to the core. */
+    enum class Action {
+        TOGGLE_FAST_FORWARD,
+        QUICK_SAVE,
+        QUICK_LOAD,
+    }
+
     private val C_BUTTON_MOTION: Map<String, Pair<Float, Float>> =
         mapOf(
             // Right analog stick directions; emulator convention: up is negative y.
@@ -62,6 +80,11 @@ object DeltaSkinInputMapping {
 
         /** Opens the Lemuroid in-game menu. */
         object Menu : Control()
+
+        /** Triggers an emulator-level [Action] (fast forward, save / load state). */
+        data class EmulatorAction(
+            val action: Action,
+        ) : Control()
 
         /** Directional pad -> [ComposeTouchLayouts.MOTION_SOURCE_DPAD]. */
         object Dpad : Control()
@@ -97,6 +120,9 @@ object DeltaSkinInputMapping {
 
         // Menu.
         if (lower.any { it == INPUT_MENU }) return Control.Menu
+
+        // Emulator actions.
+        lower.firstNotNullOfOrNull { ACTIONS[it] }?.let { return Control.EmulatorAction(it) }
 
         // Directional inputs (dpad or analog thumbstick).
         val isDirectional = lower.any { it in setOf("up", "down", "left", "right") }

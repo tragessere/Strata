@@ -41,10 +41,12 @@ import com.swordfish.lemuroid.lib.saves.StatesManager
 import com.swordfish.lemuroid.lib.saves.StatesPreviewManager
 import com.swordfish.lemuroid.lib.storage.DirectoriesManager
 import com.swordfish.libretrodroid.GLRetroView
+import com.swordfish.touchinput.deltaskin.DeltaSkinInputMapping
 import com.swordfish.touchinput.radial.sensors.TiltConfiguration
 import com.swordfish.touchinput.radial.settings.TouchControllerSettingsManager
 import gg.padkit.inputevents.InputEvent
 import gg.padkit.inputstate.InputState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,7 +60,7 @@ class BaseGameScreenViewModel(
     settingsManager: SettingsManager,
     inputDeviceManager: InputDeviceManager,
     controllerConfigsManager: ControllerConfigsManager,
-    system: GameSystem,
+    private val system: GameSystem,
     private val systemCoreConfig: SystemCoreConfig,
     sharedPreferences: SharedPreferences,
     savesManager: SavesManager,
@@ -247,6 +249,27 @@ class BaseGameScreenViewModel(
         touchControls.sendSkinMenu(pressed)
     }
 
+    /** Runs an emulator action from a controller skin button. Save / load use the first state slot. */
+    fun sendSkinAction(action: DeltaSkinInputMapping.Action) {
+        when (action) {
+            DeltaSkinInputMapping.Action.TOGGLE_FAST_FORWARD -> {
+                if (system.fastForwardSupport) toggleFastForward()
+            }
+            DeltaSkinInputMapping.Action.QUICK_SAVE -> {
+                viewModelScope.launch(Dispatchers.IO) {
+                    if (loadingState.value) return@launch
+                    withLoading { saves.saveSlotFromSkin(SKIN_STATE_SLOT) }
+                }
+            }
+            DeltaSkinInputMapping.Action.QUICK_LOAD -> {
+                viewModelScope.launch(Dispatchers.IO) {
+                    if (loadingState.value) return@launch
+                    withLoading { saves.loadSlotFromSkin(SKIN_STATE_SLOT) }
+                }
+            }
+        }
+    }
+
     fun sendSkinMotion(
         source: Int,
         xAxis: Float,
@@ -292,7 +315,7 @@ class BaseGameScreenViewModel(
     }
 
     fun toggleFastForward() {
-        Timber.d("Loading quick save")
+        Timber.d("Toggling fast forward")
         retroGameView.retroGameView?.apply {
             frameSpeed = if (frameSpeed == 1) 2 else 1
         }
@@ -403,5 +426,8 @@ class BaseGameScreenViewModel(
 
     companion object {
         private const val TABLET_SMALLEST_WIDTH_DP = 600
+
+        /** The state slot skin save / load buttons use: the first one, shown as "1" in the menu. */
+        private const val SKIN_STATE_SLOT = 0
     }
 }
