@@ -11,6 +11,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -40,7 +42,7 @@ class GameViewModelTilt(
         tiltConfiguration.value = configuration
     }
 
-    fun getTiltConfiguration(): Flow<TiltConfiguration> = tiltConfiguration
+    fun getTiltConfiguration(): StateFlow<TiltConfiguration> = tiltConfiguration.asStateFlow()
 
     fun getSimulatedTiltEvents(): Flow<InputState> {
         return tiltConfiguration

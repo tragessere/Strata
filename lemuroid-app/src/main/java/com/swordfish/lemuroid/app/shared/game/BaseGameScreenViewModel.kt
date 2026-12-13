@@ -46,10 +46,12 @@ import com.swordfish.touchinput.radial.sensors.TiltConfiguration
 import com.swordfish.touchinput.radial.settings.TouchControllerSettingsManager
 import gg.padkit.inputevents.InputEvent
 import gg.padkit.inputstate.InputState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import kotlin.time.Duration.Companion.milliseconds
@@ -161,20 +163,30 @@ class BaseGameScreenViewModel(
 
     val loadingState = MutableStateFlow(false)
 
+    /**
+     * Completed once the emulator view has rendered its first frame and any auto-save from the
+     * previous session has finished restoring. Actions delivered from a restored game menu wait
+     * on this so they neither hit a null view nor race with the auto-save restoration.
+     */
+    private val initialSetupComplete = CompletableDeferred<Unit>()
+
     /** Whether the next start is the launch's own, rather than a return from the background. */
     private var isFirstStart = true
 
     private inline fun withLoading(block: () -> Unit) {
         loadingState.value = true
-        block()
-        loadingState.value = false
+        try {
+            block()
+        } finally {
+            loadingState.value = false
+        }
     }
 
     fun getGameState(): Flow<GameViewModelRetroGameView.GameState> = retroGameView.getGameState()
 
     fun getSideEffects(): Flow<GameViewModelSideEffects.UiEffect> = sideEffects.getUiEffects()
 
-    fun getTiltConfiguration(): Flow<TiltConfiguration> = tilt.getTiltConfiguration()
+    fun getTiltConfiguration(): StateFlow<TiltConfiguration> = tilt.getTiltConfiguration()
 
     fun getSimulatedTiltEvents(): Flow<InputState> = tilt.getSimulatedTiltEvents()
 
@@ -192,8 +204,15 @@ class BaseGameScreenViewModel(
         val (gameData, result) = retroGameView.createRetroView(context, lifecycle)
         saves.onSaveRAMLoaded(gameData.saveRAMData)
         viewModelScope.launch {
-            gameData.quickSaveData?.let {
-                saves.restoreAutoSaveAsync(it)
+            try {
+                val quickSaveData = gameData.quickSaveData
+                if (quickSaveData != null) {
+                    saves.restoreAutoSaveAsync(quickSaveData)
+                } else {
+                    retroGameView.waitGLEvent<GLRetroView.GLRetroEvents.FrameRendered>()
+                }
+            } finally {
+                initialSetupComplete.complete(Unit)
             }
         }
         return result
@@ -284,9 +303,17 @@ class BaseGameScreenViewModel(
 
     fun isMenuPressed(): Flow<Boolean> = touchControls.isMenuPressed()
 
+    fun changeDisk(index: Int) {
+        viewModelScope.launch {
+            initialSetupComplete.await()
+            retroGameView.retroGameView?.changeDisk(index)
+        }
+    }
+
     suspend fun saveSlot(index: Int) {
         if (loadingState.value) return
         withLoading {
+            initialSetupComplete.await()
             saves.saveSlot(index)
         }
     }
@@ -294,6 +321,7 @@ class BaseGameScreenViewModel(
     suspend fun loadSlot(index: Int) {
         if (loadingState.value) return
         withLoading {
+            initialSetupComplete.await()
             saves.loadSlot(index)
         }
     }
@@ -316,14 +344,13 @@ class BaseGameScreenViewModel(
 
     fun toggleFastForward() {
         Timber.d("Toggling fast forward")
-        retroGameView.retroGameView?.apply {
-            frameSpeed = if (frameSpeed == 1) 2 else 1
-        }
+        retroGameView.fastForwardEnabled = !retroGameView.fastForwardEnabled
     }
 
     suspend fun reset() =
         withLoading {
             try {
+                initialSetupComplete.await()
                 delay(appContext.longAnimationDuration().toLong().milliseconds)
                 retroGameView.retroGameViewFlow().reset()
             } catch (e: Throwable) {
@@ -340,8 +367,11 @@ class BaseGameScreenViewModel(
                 // quit comes from the game menu the buffer is already empty and this only has to
                 // hold the mute through the resume that closing the menu performs.
                 retroGameView.silenceAudioForShutdown()
-                val snapshot = saves.captureSaveSnapshot(true) ?: return@launch
-                saves.writeSaveSnapshot(snapshot)
+                initialSetupComplete.await()
+                val snapshot = saves.captureSaveSnapshot(true)
+                if (snapshot != null) {
+                    saves.writeSaveSnapshot(snapshot)
+                }
                 sideEffects.requestSuccessfulFinish()
             }
         }
@@ -360,6 +390,11 @@ class BaseGameScreenViewModel(
             return
         }
 
+        if (!initialSetupComplete.isCompleted) {
+            Timber.w("Skipping the background save: initial session restore has not completed")
+            return
+        }
+
         val startedAt = SystemClock.elapsedRealtime()
         val snapshot = saves.captureBackgroundSaveSnapshot() ?: return
         Timber.i("Captured the background save in %dms", SystemClock.elapsedRealtime() - startedAt)
@@ -372,6 +407,7 @@ class BaseGameScreenViewModel(
     suspend fun loadAutoSave() {
         if (loadingState.value) return
         withLoading {
+            initialSetupComplete.await()
             saves.loadAutoSave()
         }
     }

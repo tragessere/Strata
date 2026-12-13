@@ -133,6 +133,16 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
         baseGameScreenViewModel = viewModel
 
+        if (savedInstanceState != null) {
+            baseGameScreenViewModel.retroGameView.audioEnabled =
+                savedInstanceState.getBoolean(STATE_AUDIO_ENABLED, true)
+            baseGameScreenViewModel.retroGameView.fastForwardEnabled =
+                savedInstanceState.getBoolean(STATE_FAST_FORWARD_ENABLED, false)
+            savedInstanceState
+                .serializable<TiltConfiguration>(STATE_TILT_CONFIGURATION)
+                ?.let { baseGameScreenViewModel.changeTiltConfiguration(it) }
+        }
+
         lifecycle.addObserver(baseGameScreenViewModel)
 
         setContent {
@@ -143,13 +153,16 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             }
         }
 
+        // Process-death recreation resumes the session whose auto-save was captured in onStop,
+        // even if the activity was originally launched via a cold Restart.
+        val loadSave = savedInstanceState != null || intent.getBooleanExtra(EXTRA_LOAD_SAVE, false)
         lifecycleScope.launch {
             baseGameScreenViewModel.loadGame(
                 applicationContext,
                 game,
                 systemCoreConfig,
                 gameLoader,
-                intent.getBooleanExtra(EXTRA_LOAD_SAVE, false),
+                loadSave,
             )
         }
 
@@ -229,7 +242,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                 this.putExtra(GameMenuContract.EXTRA_FAST_FORWARD_SUPPORTED, system.fastForwardSupport)
                 this.putExtra(
                     GameMenuContract.EXTRA_FAST_FORWARD,
-                    (baseGameScreenViewModel.retroGameView.retroGameView?.frameSpeed ?: 1) > 1,
+                    baseGameScreenViewModel.retroGameView.fastForwardEnabled,
                 )
                 this.putExtra(GameMenuContract.EXTRA_CURRENT_TILT_CONFIG, currentTiltConfiguration)
                 // TODO PADS... Make sure to avoid passing this if a physical pad is connected.
@@ -409,6 +422,24 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         finishTriggered = true
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::baseGameScreenViewModel.isInitialized) {
+            outState.putBoolean(
+                STATE_AUDIO_ENABLED,
+                baseGameScreenViewModel.retroGameView.audioEnabled,
+            )
+            outState.putBoolean(
+                STATE_FAST_FORWARD_ENABLED,
+                baseGameScreenViewModel.retroGameView.fastForwardEnabled,
+            )
+            outState.putSerializable(
+                STATE_TILT_CONFIGURATION,
+                baseGameScreenViewModel.getTiltConfiguration().value,
+            )
+        }
+    }
+
     override fun onStop() {
         if (!finishTriggered && !isFinishing && !isChangingConfigurations) {
             baseGameScreenViewModel.requestBackgroundSave()
@@ -457,7 +488,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             }
             if (data?.hasExtra(GameMenuContract.RESULT_CHANGE_DISK) == true) {
                 val index = data.getIntExtra(GameMenuContract.RESULT_CHANGE_DISK, 0)
-                baseGameScreenViewModel.retroGameView.retroGameView?.changeDisk(index)
+                baseGameScreenViewModel.changeDisk(index)
             }
             if (data?.hasExtra(GameMenuContract.RESULT_ENABLE_AUDIO) == true) {
                 baseGameScreenViewModel.retroGameView.audioEnabled =
@@ -467,14 +498,11 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                     )
             }
             if (data?.hasExtra(GameMenuContract.RESULT_ENABLE_FAST_FORWARD) == true) {
-                baseGameScreenViewModel.retroGameView.retroGameView?.apply {
-                    val fastForwardEnabled =
-                        data.getBooleanExtra(
-                            GameMenuContract.RESULT_ENABLE_FAST_FORWARD,
-                            false,
-                        )
-                    this.frameSpeed = if (fastForwardEnabled) 2 else 1
-                }
+                baseGameScreenViewModel.retroGameView.fastForwardEnabled =
+                    data.getBooleanExtra(
+                        GameMenuContract.RESULT_ENABLE_FAST_FORWARD,
+                        false,
+                    )
             }
             if (data?.getBooleanExtra(GameMenuContract.RESULT_EDIT_TOUCH_CONTROLS, false) == true) {
                 baseGameScreenViewModel.showEditControls(true)
@@ -494,6 +522,10 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         private const val EXTRA_LOAD_SAVE = "LOAD_SAVE"
         private const val EXTRA_LEANBACK = "LEANBACK"
         private const val EXTRA_SYSTEM_CORE_CONFIG = "EXTRA_SYSTEM_CORE_CONFIG"
+
+        private const val STATE_AUDIO_ENABLED = "STATE_AUDIO_ENABLED"
+        private const val STATE_FAST_FORWARD_ENABLED = "STATE_FAST_FORWARD_ENABLED"
+        private const val STATE_TILT_CONFIGURATION = "STATE_TILT_CONFIGURATION"
 
         const val REQUEST_PLAY_GAME = 1001
         const val PLAY_GAME_RESULT_SESSION_DURATION = "PLAY_GAME_RESULT_SESSION_DURATION"

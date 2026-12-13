@@ -80,6 +80,12 @@ class GameViewModelRetroGameView(
     /** Whether the player wants to hear the game, as opposed to whether it is audible right now. */
     private var isAudioRequested = true
 
+    /**
+     * Whether the player has enabled fast-forward, kept here so it survives view recreation and
+     * menu results that arrive before the emulator view exists.
+     */
+    private var isFastForwardRequested = false
+
     /** True while audio is being held back ahead of a pause. See [silenceAudioForPause]. */
     private var isAudioSilenced = false
 
@@ -96,6 +102,13 @@ class GameViewModelRetroGameView(
         set(value) {
             isAudioRequested = value
             applyAudioEnabled()
+        }
+
+    var fastForwardEnabled: Boolean
+        get() = isFastForwardRequested
+        set(value) {
+            isFastForwardRequested = value
+            applyFrameSpeed()
         }
 
     fun getGameState(): Flow<GameState> = gameState.debounce(200.milliseconds)
@@ -204,6 +217,7 @@ class GameViewModelRetroGameView(
         gameState.value = GameState.Ready
 
         applyAudioEnabled()
+        applyFrameSpeed()
 
         return currentState.gameData to result
     }
@@ -243,6 +257,10 @@ class GameViewModelRetroGameView(
 
     private fun applyAudioEnabled() {
         retroGameView?.audioEnabled = isAudioRequested && !isAudioSilenced
+    }
+
+    private fun applyFrameSpeed() {
+        retroGameView?.frameSpeed = if (isFastForwardRequested) FAST_FORWARD_SPEED else NORMAL_SPEED
     }
 
     suspend fun retroGameViewFlow() =
@@ -345,6 +363,10 @@ class GameViewModelRetroGameView(
             initializeRetroGameViewErrorsFlow()
         }
 
+        owner.launchOnState(Lifecycle.State.STARTED) {
+            initializeRetroGameViewSurfaceFlow()
+        }
+
         owner.launchOnState(Lifecycle.State.RESUMED) {
             initializeCoreVariablesFlow()
         }
@@ -364,6 +386,7 @@ class GameViewModelRetroGameView(
         // Whatever the pause was for is over, and the buffer it left behind has already played out.
         isAudioSilenced = false
         applyAudioEnabled()
+        applyFrameSpeed()
     }
 
     private suspend fun initializeCoreVariablesFlow() {
@@ -387,6 +410,16 @@ class GameViewModelRetroGameView(
             .getGLRetroErrors()
             .catch { Timber.e(it, "Exception in GLRetroErrors. Ironic.") }
             .collect { handleRetroViewError(it) }
+    }
+
+    private suspend fun initializeRetroGameViewSurfaceFlow() {
+        retroGameViewFlow()
+            .getGLRetroEvents()
+            .filterIsInstance<GLRetroView.GLRetroEvents.SurfaceCreated>()
+            .collect {
+                applyAudioEnabled()
+                applyFrameSpeed()
+            }
     }
 
     private fun updateCoreVariables(options: List<CoreVariable>) {
@@ -452,6 +485,9 @@ class GameViewModelRetroGameView(
     }
 
     companion object {
+        private const val NORMAL_SPEED = 1
+        private const val FAST_FORWARD_SPEED = 2
+
         /**
          * Long enough to cover the emulator's audio buffer, which holds around a tenth of a second
          * and is only ever drained by playing it.
