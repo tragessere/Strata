@@ -22,7 +22,7 @@ val localProperties =
 
 android {
     defaultConfig {
-        versionCode = 255
+        versionCode = 256
         versionName = "1.0.2" // Always remember to update Cores Tag!
         applicationId = "com.tragessere.strata"
     }
