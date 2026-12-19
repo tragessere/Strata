@@ -1,5 +1,9 @@
 package com.swordfish.lemuroid.app.mobile.feature.main
 
+import android.os.Build
+import android.view.View
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -46,18 +50,21 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.swordfish.lemuroid.R
@@ -109,7 +116,7 @@ fun MainGameContextActions(
             var actionsHeight by remember { mutableStateOf(0.dp) }
             val density = LocalDensity.current
 
-            BackHandler(enabled = page != ContextPage.ACTIONS) {
+            ModalSheetBackHandler(enabled = page != ContextPage.ACTIONS) {
                 page = ContextPage.ACTIONS
             }
 
@@ -165,6 +172,74 @@ fun MainGameContextActions(
 }
 
 private const val PAGE_ANIM_DURATION = 250
+
+/**
+ * Intercepts back inside [ModalBottomSheet] while [enabled] is true.
+ *
+ * `ModalBottomSheet` hosts its content in a separate dialog window whose own back callbacks
+ * shadow a standard [BackHandler] composed on the initial frame: on API < 33 the dialog's
+ * dismiss callback is attached at `show()` after the initial composition, and on API 33+ the
+ * sheet layout registers an `OnBackInvokedCallback` directly on the dialog's
+ * `OnBackInvokedDispatcher`. Composing [BackHandler] only while [enabled] places it after the
+ * dialog's callback, and registering a `PRIORITY_OVERLAY` `OnBackInvokedCallback` takes
+ * precedence on API 33+ without disrupting the sheet's dismiss behavior once disabled.
+ */
+@Composable
+private fun ModalSheetBackHandler(
+    enabled: Boolean,
+    onBack: () -> Unit,
+) {
+    if (!enabled) return
+
+    val currentOnBack by rememberUpdatedState(onBack)
+    BackHandler { currentOnBack() }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val callback = OnBackInvokedCallback { currentOnBack() }
+            var registeredDispatcher: OnBackInvokedDispatcher? = null
+
+            fun register() {
+                if (registeredDispatcher == null) {
+                    view.findOnBackInvokedDispatcher()?.let { dispatcher ->
+                        dispatcher.registerOnBackInvokedCallback(
+                            OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                            callback,
+                        )
+                        registeredDispatcher = dispatcher
+                    }
+                }
+            }
+
+            fun unregister() {
+                registeredDispatcher?.unregisterOnBackInvokedCallback(callback)
+                registeredDispatcher = null
+            }
+
+            val attachListener =
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        register()
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) {
+                        unregister()
+                    }
+                }
+
+            view.addOnAttachStateChangeListener(attachListener)
+            if (view.isAttachedToWindow) {
+                register()
+            }
+
+            onDispose {
+                view.removeOnAttachStateChangeListener(attachListener)
+                unregister()
+            }
+        }
+    }
+}
 
 private enum class ContextPage {
     ACTIONS,
